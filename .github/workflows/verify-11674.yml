@@ -1,0 +1,33 @@
+name: Verify checksum capabilities
+on:
+  push:
+    branches: [ci/verify-11674]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    container: ghcr.io/nextcloud/continuous-integration-client-qt6:client-sid-6.10.2-4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 4
+      - name: Build the regression test before the fix
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git checkout 0bcf50bc5b1954274aa973cd6495c497870864a1
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DBUILD_UPDATER=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g0"
+          cmake --build build --target CapabilitiesTest --parallel 4
+      - name: Confirm the new test catches the original bug
+        run: |
+          if build/bin/CapabilitiesTest testSupportedChecksumTypes > /tmp/before.log 2>&1; then
+            cat /tmp/before.log
+            exit 1
+          fi
+          cat /tmp/before.log
+          grep -F 'FAIL!  : TestCapabilities::testSupportedChecksumTypes' /tmp/before.log
+      - name: Build the fix and run all capability tests
+        run: |
+          git checkout deb85d2a1a1c7869526a02fca85f6ee6850b9994
+          cmake --build build --target CapabilitiesTest --parallel 4
+          build/bin/CapabilitiesTest
