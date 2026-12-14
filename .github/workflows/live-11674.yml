@@ -1,0 +1,40 @@
+name: Verify upload against Nextcloud
+on:
+  push:
+    branches: [ci/live-11674]
+permissions:
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    container: ghcr.io/nextcloud/continuous-integration-client-qt6:client-sid-6.10.2-4
+    services:
+      nextcloud:
+        image: nextcloud:32-apache
+        env:
+          SQLITE_DATABASE: nextcloud
+          NEXTCLOUD_ADMIN_USER: tester
+          NEXTCLOUD_ADMIN_PASSWORD: ephemeral-ci-only
+          NEXTCLOUD_TRUSTED_DOMAINS: nextcloud
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build the command-line sync client
+        run: |
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=OFF -DBUILD_GUI=OFF -DBUILD_UPDATER=OFF -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g0"
+          cmake --build build --target nextcloudcmd --parallel 4
+      - name: Sync a file and verify its contents over WebDAV
+        env:
+          NC_USER: tester
+          NC_PASSWORD: ephemeral-ci-only
+        run: |
+          set -eu
+          base=http://nextcloud
+          dav="$base/remote.php/dav/files/tester/checksum-test"
+          curl -fsS -u "$NC_USER:$NC_PASSWORD" -H 'OCS-APIRequest: true' "$base/ocs/v2.php/cloud/capabilities?format=json" -o /tmp/caps.json
+          python3 -c "import json; d=json.load(open('/tmp/caps.json'))['ocs']['data']; print('Server:', d['version']['string'], 'checksums:', d['capabilities'].get('checksums'))"
+          curl -fsS -u "$NC_USER:$NC_PASSWORD" -X MKCOL "$dav"
+          mkdir /tmp/localsync
+          printf 'Checksum regression 11674\n' > /tmp/localsync/sample.txt
+          build/bin/nextcloudcmd --non-interactive --path /checksum-test /tmp/localsync "$base"
+          curl -fsS -u "$NC_USER:$NC_PASSWORD" "$dav/sample.txt" -o /tmp/from-server.txt
+          cmp /tmp/localsync/sample.txt /tmp/from-server.txt
