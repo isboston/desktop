@@ -1,0 +1,42 @@
+name: Desktop regression checks
+on:
+  push:
+    branches: [ci/desktop-dec15]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ghcr.io/nextcloud/continuous-integration-client-qt6:client-sid-6.10.2-4
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 4
+      - name: Build tests on unchanged production code
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git checkout "$GITHUB_SHA~2"
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DBUILD_UPDATER=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g0"
+          cmake --build build --target SyncEngineTest CapabilitiesTest --parallel 4
+      - name: Reproduce all four failures
+        id: before
+        run: |
+          build/bin/SyncEngineTest testLocalMetadataUpdatePreservesLockEditor testSuccessfulFolderUploadHasNoError > /tmp/sync.log 2>&1 || true
+          build/bin/CapabilitiesTest testFileActionsByMimeType_returnContextMenu testFileActionMatchingMultipleFiltersIsReturnedOnce > /tmp/mime.log 2>&1 || true
+          cat /tmp/sync.log /tmp/mime.log
+          for t in testLocalMetadataUpdatePreservesLockEditor testSuccessfulFolderUploadHasNoError testFileActionsByMimeType_returnContextMenu testFileActionMatchingMultipleFiltersIsReturnedOnce; do
+            grep -F "FAIL!" /tmp/sync.log /tmp/mime.log | grep -F "::$t(" || exit 1
+          done
+      - name: Rebuild with fixes
+        if: always() && steps.before.outcome != 'skipped'
+        run: |
+          git checkout "$GITHUB_SHA~1"
+          cmake --build build --target SyncEngineTest CapabilitiesTest --parallel 4
+      - name: Run both suites
+        if: always() && steps.before.outcome != 'skipped'
+        run: |
+          build/bin/CapabilitiesTest
+          build/bin/SyncEngineTest -silent
