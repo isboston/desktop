@@ -1,0 +1,39 @@
+name: Check folder creation on Nextcloud
+on:
+  push:
+    branches: [ci/mkcol-dec15]
+permissions:
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    container: ghcr.io/nextcloud/continuous-integration-client-qt6:client-sid-6.10.2-4
+    services:
+      nextcloud:
+        image: nextcloud:32-apache
+        env:
+          SQLITE_DATABASE: nextcloud
+          NEXTCLOUD_ADMIN_USER: tester
+          NEXTCLOUD_ADMIN_PASSWORD: ephemeral-ci-only
+          NEXTCLOUD_TRUSTED_DOMAINS: nextcloud
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build the command-line sync client
+        run: |
+          cmake -S . -B build -G Ninja -DBUILD_TESTING=OFF -DBUILD_GUI=OFF -DBUILD_UPDATER=OFF -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g0"
+          cmake --build build --target nextcloudcmd --parallel 4
+      - name: Check MKCOL and read the uploaded file back
+        env:
+          NC_USER: tester
+          NC_PASSWORD: ephemeral-ci-only
+        run: |
+          set -eu
+          base=http://nextcloud
+          dav="$base/remote.php/dav/files/tester/mkcol-test"
+          curl -fsS -u "$NC_USER:$NC_PASSWORD" -X MKCOL "$dav"
+          mkdir -p /tmp/localsync/new-folder
+          echo "MKCOL test" > /tmp/localsync/new-folder/sample.txt
+          build/bin/nextcloudcmd --non-interactive --path /mkcol-test /tmp/localsync "$base" > /tmp/sync.log 2>&1
+          if grep -E 'Network request error.*HTTP status 201|mkcol job error string:' /tmp/sync.log; then exit 1; fi
+          curl -fsS -u "$NC_USER:$NC_PASSWORD" "$dav/new-folder/sample.txt" -o /tmp/result
+          cmp /tmp/localsync/new-folder/sample.txt /tmp/result
