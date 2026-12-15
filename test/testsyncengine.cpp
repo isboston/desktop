@@ -115,6 +115,27 @@ private Q_SLOTS:
         QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
     }
 
+    void testLocalMetadataUpdatePreservesLockEditor()
+    {
+        FakeFolder folder{FileInfo::A12_B12_C12_S12()};
+        const auto item = SyncFileItemPtr::create();
+        item->_file = QStringLiteral("A/a1");
+        item->_type = ItemTypeFile;
+        item->_instruction = CSYNC_INSTRUCTION_UPDATE_METADATA;
+        item->_direction = SyncFileItem::Up;
+        item->_locked = SyncFileItem::LockStatus::LockedItem;
+        item->_lockOwnerType = SyncFileItem::LockOwnerType::AppLock;
+        item->_lockOwnerDisplayName = QStringLiteral("Alice");
+        item->_lockEditorApp = QStringLiteral("text");
+
+        QVERIFY(QMetaObject::invokeMethod(&folder.syncEngine(), "slotItemDiscovered", Qt::DirectConnection, Q_ARG(OCC::SyncFileItemPtr, item)));
+
+        SyncJournalFileRecord record;
+        QVERIFY(folder.syncJournal().getFileRecord(item->_file, &record));
+        QCOMPARE(record._lockstate._lockOwnerDisplayName, item->_lockOwnerDisplayName);
+        QCOMPARE(record._lockstate._lockEditorApp, item->_lockEditorApp);
+    }
+
     void testFileDownload() {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         ItemCompletedSpy completeSpy(fakeFolder);
