@@ -124,6 +124,20 @@ private Q_SLOTS:
         QCOMPARE(fakeFolder.currentLocalState(), fakeFolder.currentRemoteState());
     }
 
+    void testSuccessfulFolderUploadHasNoError()
+    {
+        FakeFolder folder{FileInfo{}};
+        ItemCompletedSpy completed(folder);
+        const auto path = QStringLiteral("NewFolder");
+        folder.localModifier().mkdir(path);
+        QVERIFY(folder.syncOnce());
+
+        const auto item = completed.findItem(path);
+        QVERIFY(item);
+        QCOMPARE(item->_status, SyncFileItem::Success);
+        QVERIFY(item->_errorString.isEmpty());
+    }
+
     void testFileUpload() {
         FakeFolder fakeFolder{FileInfo::A12_B12_C12_S12()};
         ItemCompletedSpy completeSpy(fakeFolder);
