@@ -1,0 +1,16 @@
+    void testLiveMenu()
+    {
+        QFile file(QStringLiteral("/tmp/caps.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto map = QJsonDocument::fromJson(file.readAll()).object()["ocs"].toObject()["data"].toObject()["capabilities"].toObject().toVariantMap();
+        const OCC::Capabilities caps(map);
+        const auto names = [&](const QString &type) {
+            QStringList result;
+            for (const auto &a : caps.fileActionsByMimeType(QMimeDatabase().mimeTypeForName(type)))
+                result << a.value("name").toString();
+            return result;
+        };
+        QCOMPARE(names("audio/mpeg").count("Play audio"), 1);
+        QCOMPARE(names("text/csv").count("Play audio"), 0);
+        QCOMPARE(names("text/csv").count("Read csv"), 1);
+    }

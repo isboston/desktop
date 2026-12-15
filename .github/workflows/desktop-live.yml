@@ -1,0 +1,53 @@
+name: Live desktop fixture
+on:
+  push:
+    branches: [ci/live-actions-dec15]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Start disposable Nextcloud and build the client
+        run: |
+          docker network create testnet
+          docker run -d --name nextcloud --network testnet -e SQLITE_DATABASE=nextcloud -e NEXTCLOUD_ADMIN_USER=tester -e NEXTCLOUD_ADMIN_PASSWORD=ephemeral-ci-only -e NEXTCLOUD_TRUSTED_DOMAINS=nextcloud nextcloud:32-apache
+          docker run -d --name qt --network testnet -v "$PWD:/src" -w /src -e NC_USER=tester -e NC_PASSWORD=ephemeral-ci-only -e QT_QPA_PLATFORM=offscreen ghcr.io/nextcloud/continuous-integration-client-qt6:client-sid-6.10.2-4 sleep infinity
+          docker exec qt git config --global --add safe.directory /src
+          sed -i '/^private Q_SLOTS:/r .ci-fixture/menu' test/testcapabilities.cpp
+          sed -i '/^#include <QTest>/a #include <QFile>' test/testcapabilities.cpp
+          docker exec qt cmake -S . -B build -G Ninja -DBUILD_TESTING=ON -DBUILD_UPDATER=ON -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g0"
+          docker exec qt cmake --build build --target CapabilitiesTest nextcloudcmd --parallel 4
+      - name: Install synthetic editor and action provider
+        run: |
+          docker cp .ci-fixture/desktopcheck nextcloud:/var/www/html/custom_apps/
+          docker exec -u www-data nextcloud php occ app:enable desktopcheck
+      - name: Read actions from the server and filter them in the client
+        run: |
+          docker exec qt curl -fsS -u tester:ephemeral-ci-only -H 'OCS-APIRequest: true' 'http://nextcloud/ocs/v2.php/cloud/capabilities?format=json' -o /tmp/caps.json
+          docker exec qt build/bin/CapabilitiesTest testLiveMenu
+      - name: Update only the timestamp and verify the sync journal
+        if: always()
+        run: |
+          dav=http://nextcloud/remote.php/dav/files/tester/editor-check
+          docker exec qt curl -fsS -u tester:ephemeral-ci-only -X MKCOL "$dav"
+          docker exec qt sh -c 'mkdir /tmp/mails; echo test > /tmp/mails/sample.eml'
+          syncmail() {
+            docker exec qt build/bin/nextcloudcmd --non-interactive --path /editor-check /tmp/mails http://nextcloud > /tmp/client.log 2>&1 || { tail -30 /tmp/client.log; exit 1; }
+            grep -E 'Checksums are identical|Updating local metadata|sample.eml.*UPDATE_METADATA' /tmp/client.log || true
+          }
+          syncmail
+          docker exec nextcloud touch /tmp/editor-on
+          docker exec qt curl -fsS -u tester:ephemeral-ci-only -X PUT --data more "$dav/trigger.txt"
+          docker exec qt touch -d '1 minute ago' /tmp/mails/sample.eml
+          syncmail
+          docker exec -i qt python3 - <<'PY'
+          import sqlite3, glob
+          db=sqlite3.connect(glob.glob('/tmp/mails/.sync*.db')[0])
+          row=db.execute("select lockOwnerDisplayName,lockOwnerEditor,contentChecksum from metadata where path='sample.eml'").fetchone()
+          print(row)
+          assert row[:2]==('Alice','text')
+          PY
+          grep -F 'Updating local metadata for:' /tmp/client.log | grep sample.eml

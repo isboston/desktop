@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<id>desktopcheck</id><name>Desktop test fixture</name><summary>Temporary UI and lock test data</summary>
+<description>Fixtures for desktop tests</description><version>1.0.0</version><licence>agpl</licence>
+<author>Desktop test</author><namespace>DesktopCheck</namespace><category>tools</category>
+<dependencies><nextcloud min-version="32" max-version="32"/></dependencies>
+<types><filesystem/><dav/></types>
+<sabre><plugins><plugin>OCA\DesktopCheck\Plugin</plugin></plugins></sabre>
+</info>
